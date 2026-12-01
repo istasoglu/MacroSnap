@@ -159,7 +159,10 @@ public class MainActivity extends Activity {
     }
 
     // ---- scanning ----
-    private void scan() {
+    private boolean scanSave; // scan started from Saved foods → result is saved, not eaten
+    private void scan() { scan(false); }
+    private void scan(boolean save) {
+        scanSave = save;
         new AlertDialog.Builder(this).setTitle("Scan nutrition label")
                 .setItems(new String[]{"Live camera", "Choose from gallery"}, (d, i) -> {
                     try {
@@ -212,7 +215,8 @@ public class MainActivity extends Activity {
                         : unsure ? "⚠ Not fully sure about these. Check them against the label."
                         : "Check these match the label.";
             }
-            food(en, "Scanned food", note);
+            en.saved = scanSave;
+            food(en, scanSave ? "New food" : "Scanned food", note);
     }
 
     // ---- food database and saved foods ----
@@ -272,7 +276,8 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private void searchFoods() {
+    private void searchFoods() { searchFoods(false); }
+    private void searchFoods(boolean save) {
         LinearLayout root = page("Search foods", true);
         EditText q = new EditText(this);
         q.setSingleLine();
@@ -312,7 +317,8 @@ public class MainActivity extends Activity {
                         item(out, f.name, fmt(g) + " g · " + fmt(f.value(1) * g / 100) + " g protein", Math.round(f.value(0) * g / 100) + " kcal", v -> {
                             Db.Entry e = new Db.Entry();
                             e.name = f.name; e.n = f.nutrients; e.grams = g; e.per = 100.0; e.kcalPer = f.value(0); e.protPer = f.value(1);
-                            food(e, "Food", f.name);
+                            e.saved = save;
+                            food(e, save ? "New food" : "Food", f.name);
                         });
                 });
             });
@@ -326,8 +332,8 @@ public class MainActivity extends Activity {
         LinearLayout root = page("Saved foods", false);
         root.addView(btn("+  New food", GREEN, 0xFF06210F, v -> new AlertDialog.Builder(this).setTitle("New food")
                 .setItems(new String[]{"Find in food database", "Scan nutrition label", "Type the numbers"}, (d, i) -> {
-                    if (i == 0) { searchFoods(); return; }
-                    if (i == 1) { scan(); return; }
+                    if (i == 0) { searchFoods(true); return; }
+                    if (i == 1) { scan(true); return; }
                     Db.Entry e = new Db.Entry();
                     e.saved = true; e.per = 100.0;
                     food(e, "New food", null);
