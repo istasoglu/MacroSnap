@@ -19,7 +19,8 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
     static final DateTimeFormatter SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH);
     private static final int BG = 0xFF101418, CARD = 0xFF1A2027, TEXT = 0xFFF1F5F9, MUTED = 0xFF9AA5B1, GREEN = 0xFF4ADE80, RED = 0xFFF87171, BLUE = 0xFF60A5FA;
-    private static final int CAMERA = 1, GALLERY = 2;
+    private static final int CAMERA = 1, GALLERY = 2, PHOTO = 3;
+    private Db.Entry photoFor;
 
     private Db db;
     private SharedPreferences prefs;
@@ -103,7 +104,7 @@ public class MainActivity extends Activity {
         LinearLayout one = row();
         LinearLayout.LayoutParams a1 = new LinearLayout.LayoutParams(0, dp(50), 1); a1.rightMargin = dp(8);
         one.addView(btn("🔍  Search foods", CARD, TEXT, v -> searchFoods()), a1);
-        one.addView(btn("★  My foods", CARD, TEXT, v -> myFoods()), new LinearLayout.LayoutParams(0, dp(50), 1));
+        one.addView(btn("★  Saved foods", CARD, TEXT, v -> myFoods()), new LinearLayout.LayoutParams(0, dp(50), 1));
         root.addView(one, lp(8, -2));
         LinearLayout two = row();
         LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, dp(50), 1); a.rightMargin = dp(8);
@@ -173,6 +174,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK) return;
         if (data == null) return;
+        if (req == PHOTO) { if (photoFor != null && data.getData() != null) setPhoto(photoFor, data.getData()); photoFor = null; return; }
         if (req == CAMERA) {
             LabelParser.Result r = new LabelParser.Result();
             if (data.hasExtra("kcal")) r.kcal = data.getDoubleExtra("kcal", 0);
@@ -321,7 +323,7 @@ public class MainActivity extends Activity {
     }
 
     private void myFoods() {
-        LinearLayout root = page("My foods", false);
+        LinearLayout root = page("Saved foods", false);
         root.addView(btn("+  New food", GREEN, 0xFF06210F, v -> new AlertDialog.Builder(this).setTitle("New food")
                 .setItems(new String[]{"Find in food database", "Scan nutrition label", "Type the numbers"}, (d, i) -> {
                     if (i == 0) { searchFoods(); return; }
@@ -334,31 +336,96 @@ public class MainActivity extends Activity {
         savedChanged = () -> {
             out.removeAllViews();
             List<Db.Entry> es = db.saved();
-            if (es.isEmpty()) out.addView(text("No saved foods yet. Add one here, or press “Save to My foods” on any food.", 14, MUTED, false));
+            if (es.isEmpty()) out.addView(text("No saved foods yet. Add one here, or press “Save food” on any food. Tap the picture square to add a photo.", 14, MUTED, false));
             for (Db.Entry e : es) {
-                LinearLayout r = item(out, e.name, (e.grams != null ? fmt(e.grams) + " g · " : "") + fmt(e.protein) + " g protein", Math.round(e.kcal) + " kcal", v -> {
+                LinearLayout r = row();
+                r.setBackground(round(CARD));
+                r.setPadding(dp(10), dp(10), dp(10), dp(10));
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2); rp.topMargin = dp(10);
+                out.addView(r, rp);
+                r.addView(thumb(e), new LinearLayout.LayoutParams(dp(96), dp(96)));
+                LinearLayout c = col(); c.setPadding(dp(14), 0, dp(6), 0);
+                TextView nm = text(e.name, 16, TEXT, true); nm.setMaxLines(2); nm.setEllipsize(TextUtils.TruncateAt.END); c.addView(nm);
+                if (e.grams != null) c.addView(text(fmt(e.grams) + " g serving", 12, MUTED, false));
+                c.addView(macro(Math.round(e.kcal) + " kcal", GREEN));
+                c.addView(macro(fmt(e.protein) + " g protein", BLUE));
+                c.addView(macro(e.carbs == null ? "carbs –" : fmt(e.carbs) + " g carbs", 0xFFFBBF24));
+                r.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
+                r.setOnClickListener(v -> {
                     Db.Entry n = new Db.Entry();
                     n.name = e.name; n.n = e.n; n.kcal = e.kcal; n.protein = e.protein; n.grams = e.grams; n.per = e.per; n.kcalPer = e.kcalPer; n.protPer = e.protPer;
+                    n.carbs = e.carbs; n.carbsPer = e.carbsPer; n.photo = e.photo;
                     if (e.grams != null) food(n, e.name, null); else manual(n);
                 });
-                Button ed = btn("✎", CARD, TEXT, v -> { if (e.grams != null) food(e, "Edit saved food", null); else manual(e); });
+                Button ed = btn("✎", 0xFF27303A, TEXT, v -> { if (e.grams != null) food(e, "Edit saved food", null); else manual(e); });
                 ed.setContentDescription("Edit " + e.name);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(48), dp(44)); p.leftMargin = dp(10);
-                r.addView(ed, p);
+                r.addView(ed, new LinearLayout.LayoutParams(dp(44), dp(44)));
             }
         };
         savedChanged.run();
+    }
+    private TextView macro(String s, int color) { TextView t = text(s, 14, color, true); t.setPadding(0, dp(2), 0, 0); return t; }
+    /** Square photo of a saved food; tap it to pick a picture from the gallery. */
+    private View thumb(Db.Entry e) {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(round(0xFF27303A));
+        box.setClipToOutline(true);
+        android.graphics.Bitmap bm = e.photo == null ? null : android.graphics.BitmapFactory.decodeFile(e.photo);
+        if (bm != null) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setImageBitmap(bm);
+            box.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            TextView t = text("📷\nAdd photo", 12, MUTED, false);
+            t.setGravity(Gravity.CENTER);
+            box.addView(t, new FrameLayout.LayoutParams(-1, -1));
+        }
+        box.setContentDescription((bm == null ? "Add photo of " : "Change photo of ") + e.name);
+        box.setOnClickListener(v -> {
+            photoFor = e;
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+            try { startActivityForResult(Intent.createChooser(i, "Food photo"), PHOTO); } catch (ActivityNotFoundException x) { toast("No gallery app found"); }
+        });
+        return box;
+    }
+    /** Copies the picked picture into app storage, shrunk to 600 px, and links it to the saved food. */
+    private void setPhoto(Db.Entry e, Uri uri) {
+        worker.execute(() -> {
+            String path = null;
+            try {
+                android.graphics.ImageDecoder.Source src = android.graphics.ImageDecoder.createSource(getContentResolver(), uri);
+                android.graphics.Bitmap bm = android.graphics.ImageDecoder.decodeBitmap(src, (dec, info, s2) -> {
+                    int w = info.getSize().getWidth(), h = info.getSize().getHeight(), m = Math.max(w, h);
+                    if (m > 600) dec.setTargetSize(w * 600 / m, h * 600 / m);
+                    dec.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+                java.io.File dir = new java.io.File(getFilesDir(), "photos"); dir.mkdirs();
+                java.io.File f = new java.io.File(dir, UUID.randomUUID() + ".jpg");
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o); }
+                path = f.getAbsolutePath();
+            } catch (Exception x) { /* unreadable picture */ }
+            String done = path;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (done == null) { toast("Couldn't open that picture"); return; }
+                if (e.photo != null) new java.io.File(e.photo).delete();
+                e.photo = done;
+                db.save(e);
+                savedChanged.run();
+            });
+        });
     }
 
     /** Keeps a food in My foods; a food with the same name is replaced. */
     private void keep(Db.Entry e, EditText name) {
         if (name.getText().toString().trim().isEmpty()) { name.setError("Give it a name"); name.requestFocus(); return; }
         e.saved = true; e.id = 0; e.day = 0;
-        for (Db.Entry o : db.saved()) if (o.name.equalsIgnoreCase(e.name)) e.id = o.id;
+        for (Db.Entry o : db.saved()) if (o.name.equalsIgnoreCase(e.name)) { e.id = o.id; if (e.photo == null) e.photo = o.photo; }
         boolean was = e.id != 0;
         db.save(e);
         savedChanged.run();
-        toast((was ? "Updated in My foods: " : "Saved to My foods: ") + e.name);
+        toast((was ? "Updated in Saved foods: " : "Saved: ") + e.name);
     }
 
     // ---- dialogs ----
@@ -370,6 +437,7 @@ public class MainActivity extends Activity {
         LinearLayout label = col(); f.addView(label);
         EditText kcal = field(label, "Calories (kcal) on label", src.kcalPer, true);
         EditText prot = field(label, "Protein (g) on label", src.protPer, true);
+        EditText carb = field(label, "Carbs (g) on label, optional", src.carbsPer, true);
         EditText per = field(label, "Label values are per … grams", src.per, true);
         if (src.n != null) label.setVisibility(View.GONE); // the database already knows these
         EditText name = field(f, "Food name", src.name, false);
@@ -378,9 +446,11 @@ public class MainActivity extends Activity {
             if (g == null || k == null || b == null || p == null) return null;
             Db.Entry e = copy(src, name, "Food");
             e.grams = g; e.per = b; e.kcalPer = k; e.protPer = p; e.kcal = k * g / b; e.protein = p * g / b;
+            Double cp = src.n != null ? FoodSearch.value(src.n, 4) : num(carb);
+            e.carbsPer = cp; e.carbs = cp == null ? null : cp * g / b;
             return e;
         };
-        if (!src.saved) f.addView(btn("★  Save to My foods", 0xFF27303A, TEXT, v -> { Db.Entry e = read.get(); if (e != null) keep(e, name); }), lp(10, 46));
+        if (!src.saved) f.addView(btn("★  Save food", 0xFF27303A, TEXT, v -> { Db.Entry e = read.get(); if (e != null) keep(e, name); }), lp(10, 46));
         LinearLayout inside = col(); f.addView(inside, lp(8, -2));
         Runnable calc = () -> {
             Double g = num(grams), k = num(kcal), p = num(prot), b = num(per);
@@ -415,6 +485,7 @@ public class MainActivity extends Activity {
         LinearLayout f = form();
         EditText kcal = field(f, "Calories (kcal)", old == null ? null : Double.valueOf(src.kcal), true);
         EditText prot = field(f, "Protein (g)", old == null ? null : Double.valueOf(src.protein), true);
+        EditText carb = field(f, "Carbs (g, optional)", src.carbs, true);
         EditText name = field(f, "Name (optional)", src.name, false);
         java.util.function.Supplier<Db.Entry> read = () -> {
             boolean noK = kcal.getText().toString().trim().isEmpty(), noP = prot.getText().toString().trim().isEmpty();
@@ -422,10 +493,10 @@ public class MainActivity extends Activity {
             Double k = noK ? Double.valueOf(0) : need(kcal, false), p = noP ? Double.valueOf(0) : need(prot, false);
             if (k == null || p == null) return null;
             Db.Entry e = copy(src, name, "Manual entry");
-            e.kcal = k; e.protein = p;
+            e.kcal = k; e.protein = p; e.carbs = num(carb);
             return e;
         };
-        if (!src.saved) f.addView(btn("★  Save to My foods", 0xFF27303A, TEXT, v -> { Db.Entry e = read.get(); if (e != null) keep(e, name); }), lp(10, 46));
+        if (!src.saved) f.addView(btn("★  Save food", 0xFF27303A, TEXT, v -> { Db.Entry e = read.get(); if (e != null) keep(e, name); }), lp(10, 46));
         show(old == null || old.id == 0 ? "Add manually" : "Edit", f, src, () -> {
             Db.Entry e = read.get();
             if (e == null) return false;
@@ -437,7 +508,7 @@ public class MainActivity extends Activity {
 
     private Db.Entry copy(Db.Entry src, EditText name, String def) {
         Db.Entry e = new Db.Entry();
-        e.id = src.id; e.saved = src.saved; e.n = src.n; e.day = src.id == 0 ? day.toEpochDay() : src.day;
+        e.id = src.id; e.saved = src.saved; e.n = src.n; e.photo = src.photo; e.day = src.id == 0 ? day.toEpochDay() : src.day;
         e.name = name.getText().toString().trim();
         if (e.name.isEmpty()) e.name = def;
         return e;
